@@ -1,0 +1,1 @@
+"""PaySplit application package."""

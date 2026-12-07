@@ -1,0 +1,41 @@
+databases:
+  - name: paysplit-db
+    databaseName: paysplit
+    user: paysplit
+    plan: free
+    region: oregon
+
+services:
+  - type: web
+    name: paysplit-api
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: paysplit-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "30"
+      - key: BENEFICIARY_ENCRYPTION_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_WEBHOOK_SECRET
+        sync: false
+      - key: PAYSTACK_API_BASE_URL
+        value: https://api.paystack.co
+      - key: NINJA_API_BASE_URL
+        value: https://api.sandbox.ninja.boucloud.io
+      - key: NINJA_SECRET_KEY
+        sync: false
+      - key: NINJA_KYC_FLOW_ID
+        sync: false
+      - key: NINJA_WEBHOOK_SECRET
+        sync: false

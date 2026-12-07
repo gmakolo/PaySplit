@@ -1,0 +1,11 @@
+fastapi==0.165.2
+uvicorn==0.55.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.9
+httpx==0.29.0
+python-dotenv==1.2.4
+alembic==1.20.1
+pwdlib[argon2]==0.4.2
+PyJWT==2.15.1
+email-validator==2.4.0
+cryptography==51.0.1
