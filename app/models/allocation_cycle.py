@@ -24,6 +24,7 @@ class AllocationCycle(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "cycle_reference", name="uq_allocation_cycle_user_reference"),
         UniqueConstraint("user_id", "idempotency_key", name="uq_allocation_cycle_user_idempotency"),
+        UniqueConstraint("funding_payment_id", name="uq_allocation_cycle_funding_payment"),
         CheckConstraint("salary_kobo > 0", name="ck_allocation_cycle_salary_positive"),
         CheckConstraint("allocated_kobo >= 0", name="ck_allocation_cycle_allocated_nonnegative"),
         CheckConstraint("unallocated_kobo >= 0", name="ck_allocation_cycle_unallocated_nonnegative"),
@@ -39,6 +40,9 @@ class AllocationCycle(Base):
     )
     cycle_reference: Mapped[str] = mapped_column(String(80), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    funding_payment_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("payments.id", ondelete="RESTRICT"), nullable=True
+    )
     salary_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     allocated_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
     unallocated_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)

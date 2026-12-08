@@ -58,7 +58,7 @@ def get_ninja_settings() -> tuple[str, str, str, str]:
     webhook_secret = os.getenv("NINJA_WEBHOOK_SECRET", "").strip()
     if base_url != "https://api.sandbox.ninja.boucloud.io":
         raise RuntimeError("Ninja integration is restricted to the official sandbox host.")
-    if not secret_key.startswith("sk_sandbox_"):
+    if re.fullmatch(r"sk_sandbox_[A-Za-z0-9_-]+", secret_key) is None:
         raise RuntimeError("NINJA_SECRET_KEY must be a Ninja sandbox secret key.")
     if re.fullmatch(r"vf_[A-Za-z0-9]+", flow_id) is None:
         raise RuntimeError("NINJA_KYC_FLOW_ID must identify a preconfigured KYC flow.")
@@ -75,6 +75,32 @@ def get_beneficiary_encryption_key() -> str:
     return key
 
 
+def demo_sandbox_payouts_enabled() -> bool:
+    """Permit the documented Paystack test recipient with sandbox KYC for demos.
+
+    This is opt-in and requires Test Mode credentials. Live-provider credentials
+    are rejected by ``get_paystack_settings`` regardless of this setting.
+    """
+    raw_value = os.getenv("DEMO_ALLOW_SANDBOX_KYC_PAYOUTS", "false").strip().lower()
+    if raw_value not in {"true", "false"}:
+        raise RuntimeError("DEMO_ALLOW_SANDBOX_KYC_PAYOUTS must be 'true' or 'false'.")
+    if raw_value != "true":
+        return False
+    try:
+        get_paystack_settings()
+    except RuntimeError:
+        return False
+    return True
+
+
+def get_scheduler_trigger_token() -> str:
+    """Return the secret required to invoke the scheduler's cron endpoint."""
+    token = os.getenv("SCHEDULER_TRIGGER_TOKEN", "").strip()
+    if len(token) < 32:
+        raise RuntimeError("SCHEDULER_TRIGGER_TOKEN must be configured with at least 32 characters.")
+    return token
+
+
 def get_paystack_settings() -> tuple[str, str, str | None]:
     """Return Paystack Test Mode credentials only; live credentials are rejected."""
     secret_key = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
@@ -82,7 +108,7 @@ def get_paystack_settings() -> tuple[str, str, str | None]:
     base_url = os.getenv("PAYSTACK_API_BASE_URL", "https://api.paystack.co").rstrip("/")
     if base_url != "https://api.paystack.co":
         raise RuntimeError("Paystack requests must use the official API host.")
-    if not secret_key.startswith("sk_test_"):
+    if re.fullmatch(r"sk_test_[A-Za-z0-9_-]+", secret_key) is None:
         raise RuntimeError("PAYSTACK_SECRET_KEY must be a Paystack Test Mode secret key (sk_test_).")
     if webhook_secret is not None and not webhook_secret.startswith("whsec_"):
         raise RuntimeError("PAYSTACK_WEBHOOK_SECRET must be a Paystack webhook signing secret.")

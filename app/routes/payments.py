@@ -22,7 +22,7 @@ from app.models.user import User
 from app.models.wallet import Wallet
 from app.routes.dependencies import get_current_user
 from app.schemas.payments import DedicatedAccountRequest, DedicatedAccountResponse, PaymentInitializeRequest, PaymentResponse
-from app.services.kyc import is_eligible_for_disbursement
+from app.services.kyc import is_eligible_for_dedicated_account
 from app.services.ledger import record_failed_transaction
 from app.services.notifications import create_notification
 from app.services.payment_processing import (
@@ -232,7 +232,7 @@ async def create_or_read_dedicated_account(
         return _account_response(existing)
     # Paystack requires identity validation before DVA creation for financial-services
     # businesses. Sandbox KYC results do not satisfy this requirement.
-    if not is_eligible_for_disbursement(session, current_user):
+    if not is_eligible_for_dedicated_account(session, current_user):
         raise HTTPException(
             status_code=403,
             detail="A successful live identity verification is required before requesting a collection account.",

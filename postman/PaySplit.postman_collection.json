@@ -1,0 +1,25 @@
+{
+  "info": {
+    "name": "PaySplit API",
+    "description": "Local/test-mode collection. Set baseUrl and token in a local Postman environment. Provider calls are sandbox/test only.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "token", "value": "" },
+    { "key": "paymentId", "value": "" },
+    { "key": "disbursementId", "value": "" }
+  ],
+  "item": [
+    { "name": "Health", "request": { "method": "GET", "url": "{{baseUrl}}/health" } },
+    { "name": "Register demo user", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"demo@example.com\",\"password\":\"DemoPassphrase!2026\"}" }, "url": "{{baseUrl}}/auth/register" } },
+    { "name": "Login", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"demo@example.com\",\"password\":\"DemoPassphrase!2026\"}" }, "url": "{{baseUrl}}/auth/login" } },
+    { "name": "Wallet", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/wallet" } },
+    { "name": "Allocation rules", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/allocation-rules" } },
+    { "name": "Salary preview", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"salary_kobo\":60000000}" }, "url": "{{baseUrl}}/salary-cycles/simulate" } },
+    { "name": "Salary schedule", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/salary-schedule" } },
+    { "name": "Initialize Paystack test funding", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"amount_kobo\":2500000,\"idempotency_key\":\"postman-demo-funding-001\"}" }, "url": "{{baseUrl}}/payments/initialize" } },
+    { "name": "Verify payment", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/payments/{{paymentId}}" } },
+    { "name": "Retry confirmed failed disbursement", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/disbursements/{{disbursementId}}/retry" } }
+  ]
+}

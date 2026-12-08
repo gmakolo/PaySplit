@@ -16,6 +16,7 @@ from app.database import Base
 from app.models.allocation_rule import AllocationRule
 from app.models.disbursement import Disbursement
 from app.models.ledger import LedgerEntry, LedgerTransaction
+from app.models.payment import Payment
 from app.models.user import User
 from app.models.wallet import Wallet
 from app.services.allocation_engine import AllocationError
@@ -61,13 +62,23 @@ class LedgerTests(unittest.TestCase):
         session.flush()
         return rule
 
-    def _record_verified_funding_fixture(self, session, amount: int) -> None:
+    def _record_verified_funding_fixture(self, session, amount: int):
         """Seed a pre-verified funding posting for ledger-only tests."""
+        payment = Payment(
+            user_id=self.user.id,
+            provider_reference=f"verified-salary-fixture-{uuid4().hex}",
+            amount_kobo=amount,
+            payment_type="dedicated_account",
+            status="success",
+            salary_allocation_available=True,
+        )
+        session.add(payment)
+        session.flush()
         transaction, created = post_transaction(
             session,
             user_id=self.user.id,
             idempotency_key=f"verified-fixture:{amount}",
-            transaction_type="payment_funding",
+            transaction_type="salary_funding",
             amount_kobo=amount,
             debit_account="paystack_clearing",
             credit_account="user_wallet",
@@ -77,6 +88,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(created)
         wallet = session.get(Wallet, self.user.id)
         wallet.balance_kobo += amount
+        return payment.id
 
     def test_posted_transactions_are_double_entry_and_idempotent(self) -> None:
         with self.Session() as session:
@@ -113,9 +125,10 @@ class LedgerTests(unittest.TestCase):
     def test_wallet_funded_allocations_and_failed_payout_refund_reconcile(self) -> None:
         with self.Session() as session:
             self._create_rule(session, 300)
-            self._record_verified_funding_fixture(session, 1000)
+            funding_id = self._record_verified_funding_fixture(session, 1000)
             cycle, _ = create_wallet_allocation_cycle(
-                session, user_id=self.user.id, cycle_reference="payroll-1", idempotency_key="execute-payroll-1"
+                session, user_id=self.user.id, cycle_reference="payroll-1", funding_payment_id=funding_id,
+                idempotency_key="execute-payroll-1"
             )
             disbursement = session.scalar(select(Disbursement).where(Disbursement.user_id == self.user.id))
             session.commit()
@@ -148,8 +161,10 @@ class LedgerTests(unittest.TestCase):
     def test_successful_disbursement_is_recorded_without_double_charging_wallet(self) -> None:
         with self.Session() as session:
             self._create_rule(session, 300)
-            self._record_verified_funding_fixture(session, 1000)
-            create_wallet_allocation_cycle(session, user_id=self.user.id, cycle_reference="payroll-2")
+            funding_id = self._record_verified_funding_fixture(session, 1000)
+            create_wallet_allocation_cycle(
+                session, user_id=self.user.id, cycle_reference="payroll-2", funding_payment_id=funding_id
+            )
             disbursement = session.scalar(select(Disbursement).where(Disbursement.user_id == self.user.id))
             session.commit()
             settled = settle_disbursement(
@@ -163,14 +178,16 @@ class LedgerTests(unittest.TestCase):
     def test_duplicate_salary_execution_does_not_duplicate_ledger_or_credit(self) -> None:
         with self.Session() as session:
             self._create_rule(session, 100)
-            self._record_verified_funding_fixture(session, 1000)
+            funding_id = self._record_verified_funding_fixture(session, 1000)
             create_wallet_allocation_cycle(
-                session, user_id=self.user.id, cycle_reference="same-cycle", idempotency_key="execute-same-001"
+                session, user_id=self.user.id, cycle_reference="same-cycle", funding_payment_id=funding_id,
+                idempotency_key="execute-same-001"
             )
             session.commit()
             with self.assertRaises(AllocationError):
                 create_wallet_allocation_cycle(
-                    session, user_id=self.user.id, cycle_reference="different-cycle", idempotency_key="execute-same-001"
+                    session, user_id=self.user.id, cycle_reference="different-cycle", funding_payment_id=funding_id,
+                    idempotency_key="execute-same-001"
                 )
             session.rollback()
             self.assertEqual(session.get(Wallet, self.user.id).balance_kobo, 900)
@@ -228,6 +245,13 @@ class ConcurrentExecutionTests(unittest.TestCase):
                     description="Test fixture: verified funding already posted",
                 )
                 session.get(Wallet, user.id).balance_kobo = 1000
+                salary_payment = Payment(
+                    user_id=user.id, provider_reference="concurrent-salary-fixture",
+                    amount_kobo=1000, payment_type="dedicated_account", status="success",
+                    salary_allocation_available=True,
+                )
+                session.add(salary_payment)
+                session.flush()
                 session.add(AllocationRule(
                     user_id=user.id, name="Fixed", destination_name="Savings", rule_type="fixed",
                     fixed_amount_kobo=100, priority=0, is_enabled=True,
@@ -243,6 +267,7 @@ class ConcurrentExecutionTests(unittest.TestCase):
                     try:
                         create_wallet_allocation_cycle(
                             session, user_id=user.id, cycle_reference=reference,
+                            funding_payment_id=salary_payment.id,
                             idempotency_key="concurrent-execution-001",
                         )
                         session.commit()

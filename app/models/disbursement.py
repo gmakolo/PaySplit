@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Integer, LargeBinary, String, Uuid, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Uuid, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -12,11 +12,18 @@ from app.database import Base
 class Disbursement(Base):
     __tablename__ = "disbursements"
     __table_args__ = (
-        UniqueConstraint("allocation_breakdown_id", name="uq_disbursement_allocation_breakdown"),
+        UniqueConstraint("retry_of_disbursement_id", name="uq_disbursement_retry_of"),
         UniqueConstraint("user_id", "idempotency_key", name="uq_disbursement_user_idempotency"),
         UniqueConstraint("provider_reference", name="uq_disbursement_provider_reference"),
         CheckConstraint("amount_kobo > 0", name="ck_disbursement_amount_positive"),
         CheckConstraint("status IN ('pending', 'succeeded', 'failed')", name="ck_disbursement_status_valid"),
+        Index(
+            "uq_disbursement_root_allocation_breakdown",
+            "allocation_breakdown_id",
+            unique=True,
+            postgresql_where=text("retry_of_disbursement_id IS NULL"),
+            sqlite_where=text("retry_of_disbursement_id IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -25,6 +32,9 @@ class Disbursement(Base):
     )
     allocation_breakdown_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("allocation_breakdowns.id", ondelete="RESTRICT"), nullable=False
+    )
+    retry_of_disbursement_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("disbursements.id", ondelete="RESTRICT"), nullable=True
     )
     beneficiary_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("beneficiaries.id", name="fk_disbursement_beneficiary", ondelete="SET NULL"), nullable=True

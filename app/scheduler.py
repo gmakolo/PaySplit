@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.database import SessionLocal, get_engine
 from app.models.disbursement import Disbursement
 from app.models.salary_schedule import SalarySchedule
+from app.models.payment import Payment
 from app.services.disbursement_worker import process_disbursement
 from app.services.scheduling import execute_due_schedule
 
@@ -19,8 +20,15 @@ async def run_scheduler_once() -> dict[str, int]:
     session = SessionLocal(bind=get_engine())
     try:
         now = datetime.now(timezone.utc)
+        salary_funding_exists = select(Payment.id).where(
+            Payment.user_id == SalarySchedule.user_id,
+            Payment.status == "success",
+            Payment.payment_type == "dedicated_account",
+            Payment.salary_allocation_available.is_(True),
+        ).exists()
         due_ids = list(session.scalars(select(SalarySchedule.id).where(
             SalarySchedule.is_enabled.is_(True), SalarySchedule.next_run_at <= now,
+            salary_funding_exists,
         ).order_by(SalarySchedule.next_run_at).limit(100)))
         session.rollback()
         schedules_claimed = 0

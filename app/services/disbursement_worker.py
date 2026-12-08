@@ -162,27 +162,27 @@ def _finish_execution(session: Session, disbursement: Disbursement | None, *, fa
     execution = session.scalar(select(ScheduleExecution).where(ScheduleExecution.allocation_cycle_id == cycle_id).with_for_update())
     if execution is None:
         return
-    states = list(session.scalars(select(Disbursement.status).join(
+    disbursements = list(session.scalars(select(Disbursement).join(
         AllocationBreakdown, Disbursement.allocation_breakdown_id == AllocationBreakdown.id,
     ).where(AllocationBreakdown.salary_cycle_id == cycle_id)))
+    superseded_ids = {
+        item.retry_of_disbursement_id
+        for item in disbursements
+        if item.retry_of_disbursement_id is not None
+    }
+    current_disbursements = [item for item in disbursements if item.id not in superseded_ids]
+    states = [item.status for item in current_disbursements]
     if any(state == "pending" for state in states):
-        latest_attempt = select(
-            DisbursementAttempt.disbursement_id.label("disbursement_id"),
-            func.max(DisbursementAttempt.attempt_number).label("attempt_number"),
-        ).group_by(DisbursementAttempt.disbursement_id).subquery()
-        blocked_code = session.scalar(select(DisbursementAttempt.failure_code).join(
-            Disbursement, DisbursementAttempt.disbursement_id == Disbursement.id,
-        ).join(
-            AllocationBreakdown, Disbursement.allocation_breakdown_id == AllocationBreakdown.id,
-        ).join(
-            latest_attempt,
-            (DisbursementAttempt.disbursement_id == latest_attempt.c.disbursement_id)
-            & (DisbursementAttempt.attempt_number == latest_attempt.c.attempt_number),
-        ).where(
-            AllocationBreakdown.salary_cycle_id == cycle_id,
-            Disbursement.status == "pending",
-            DisbursementAttempt.status == "blocked",
-        ).order_by(DisbursementAttempt.started_at.desc()).limit(1))
+        blocked_code = None
+        for item in current_disbursements:
+            if item.status != "pending":
+                continue
+            latest_attempt = session.scalar(select(DisbursementAttempt).where(
+                DisbursementAttempt.disbursement_id == item.id,
+            ).order_by(DisbursementAttempt.attempt_number.desc()).limit(1))
+            if latest_attempt is not None and latest_attempt.status == "blocked":
+                blocked_code = latest_attempt.failure_code
+                break
         if blocked_code:
             execution.status = "blocked"
             execution.last_error_code = blocked_code

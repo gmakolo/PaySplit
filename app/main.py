@@ -14,6 +14,7 @@ from app.routes.payments import router as payments_router, webhook_router as pay
 from app.routes.ledger import router as ledger_router
 from app.routes.schedules import router as schedules_router
 from app.routes.notifications import router as notifications_router
+from app.routes.internal import router as internal_router
 
 app = FastAPI(
     title="PaySplit API",
@@ -35,3 +36,4 @@ app.include_router(paystack_webhook_router)
 app.include_router(ledger_router)
 app.include_router(schedules_router)
 app.include_router(notifications_router)
+app.include_router(internal_router)

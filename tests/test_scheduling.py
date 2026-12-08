@@ -6,7 +6,8 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models import AllocationRule, Disbursement, ScheduleExecution, ScheduleExecutionAttempt, SalarySchedule, User, Wallet
+from app.models import AllocationCycle, AllocationRule, Disbursement, Payment, ScheduleExecution, ScheduleExecutionAttempt, SalarySchedule, User, Wallet
+from app.services.ledger import post_transaction
 from app.schemas.schedule import SalaryScheduleUpsert
 from app.services.scheduling import execute_due_schedule, next_run_at, scheduled_period_key, upsert_salary_schedule
 
@@ -37,6 +38,28 @@ class SchedulePersistenceTests(unittest.TestCase):
             session.add(self.user)
             session.flush()
             session.add(Wallet(user_id=self.user.id, balance_kobo=10000))
+            salary_payment = Payment(
+                user_id=self.user.id,
+                provider_reference="schedule-salary-fixture",
+                amount_kobo=10000,
+                payment_type="dedicated_account",
+                status="success",
+                salary_allocation_available=True,
+            )
+            session.add(salary_payment)
+            post_transaction(
+                session, user_id=self.user.id, idempotency_key="schedule-opening-balance",
+                transaction_type="opening_balance", amount_kobo=10000,
+                debit_account="opening_equity", credit_account="user_wallet",
+                description="Prior unrelated wallet balance",
+            )
+            post_transaction(
+                session, user_id=self.user.id, idempotency_key="schedule-salary-funding",
+                transaction_type="salary_funding", amount_kobo=10000,
+                debit_account="paystack_clearing", credit_account="user_wallet",
+                description="Verified salary funding fixture",
+            )
+            session.get(Wallet, self.user.id).balance_kobo += 10000
             session.add(AllocationRule(
                 user_id=self.user.id, name="Savings", destination_name="Savings", rule_type="fixed",
                 fixed_amount_kobo=2500, percentage_bps=None, priority=0, is_enabled=True,
@@ -64,7 +87,10 @@ class SchedulePersistenceTests(unittest.TestCase):
             self.assertTrue(allocated)
             self.assertEqual(execution.status, "processing")  # payout is still pending
             self.assertEqual(attempt.status, "succeeded")
-            self.assertEqual(session.get(Wallet, self.user.id).balance_kobo, 7500)
+            self.assertEqual(session.get(Wallet, self.user.id).balance_kobo, 17_500)
+            cycle = session.get(AllocationCycle, execution.allocation_cycle_id)
+            self.assertEqual(cycle.salary_kobo, 10_000)
+            self.assertEqual(cycle.unallocated_kobo, 7_500)
             self.assertEqual(session.scalar(select(func.count()).select_from(Disbursement)), 1)
 
             duplicate, duplicate_attempt, created = execute_due_schedule(
@@ -90,6 +116,81 @@ class SchedulePersistenceTests(unittest.TestCase):
             from app.services.scheduling import ScheduleError
             with self.assertRaises(ScheduleError):
                 execute_due_schedule(session, schedule_id=schedule.id, trigger_source="manual", now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    def test_multiple_salary_deposits_are_allocated_separately_from_prior_wallet_funds(self):
+        now = datetime(2026, 1, 31, 10, tzinfo=timezone.utc)
+        with self.Session() as session:
+            existing_salary = session.scalar(select(Payment).where(Payment.provider_reference == "schedule-salary-fixture"))
+            existing_salary.salary_allocation_available = False
+            wallet = session.get(Wallet, self.user.id)
+            funding_rows = []
+            for reference, amount, paid_at in (
+                ("schedule-new-salary-1", 5_000, datetime(2026, 1, 20, tzinfo=timezone.utc)),
+                ("schedule-new-salary-2", 7_000, datetime(2026, 1, 21, tzinfo=timezone.utc)),
+            ):
+                payment = Payment(
+                    user_id=self.user.id, provider_reference=reference, amount_kobo=amount,
+                    payment_type="dedicated_account", status="success",
+                    salary_allocation_available=True, paid_at=paid_at,
+                )
+                session.add(payment)
+                session.flush()
+                funding_rows.append(payment)
+                post_transaction(
+                    session, user_id=self.user.id, idempotency_key=f"funding:{reference}",
+                    transaction_type="salary_funding", amount_kobo=amount,
+                    debit_account="paystack_clearing", credit_account="user_wallet",
+                    description="Verified salary fixture", reference=reference,
+                )
+                wallet.balance_kobo += amount
+            schedule = upsert_salary_schedule(session, self.user.id, SalaryScheduleUpsert(
+                frequency="monthly", day_of_month=31, local_time="09:00", timezone_name="Africa/Lagos",
+            ), now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+            schedule.next_run_at = datetime(2026, 1, 31, 8, tzinfo=timezone.utc)
+            session.commit()
+
+            first_execution, _, _ = execute_due_schedule(
+                session, schedule_id=schedule.id, trigger_source="manual", now=now,
+            )
+            session.commit()
+            first_cycle = session.get(AllocationCycle, first_execution.allocation_cycle_id)
+            self.assertEqual(first_cycle.funding_payment_id, funding_rows[0].id)
+            self.assertEqual(first_cycle.salary_kobo, 5_000)
+            self.assertEqual(first_cycle.allocated_kobo, 2_500)
+            self.assertEqual(schedule.next_run_at, datetime(2026, 1, 31, 8, tzinfo=timezone.utc))
+
+            second_execution, _, _ = execute_due_schedule(
+                session, schedule_id=schedule.id, trigger_source="manual", now=now,
+            )
+            session.commit()
+            second_cycle = session.get(AllocationCycle, second_execution.allocation_cycle_id)
+            self.assertEqual(second_cycle.funding_payment_id, funding_rows[1].id)
+            self.assertEqual(second_cycle.salary_kobo, 7_000)
+            self.assertEqual(second_cycle.allocated_kobo, 2_500)
+            self.assertNotEqual(first_execution.period_key, second_execution.period_key)
+            self.assertEqual(session.get(Wallet, self.user.id).balance_kobo, 27_000)
+            self.assertFalse(funding_rows[0].salary_allocation_available)
+            self.assertFalse(funding_rows[1].salary_allocation_available)
+
+    def test_due_schedule_without_verified_salary_funding_does_not_create_cycle(self):
+        with self.Session() as session:
+            payment = session.scalar(select(Payment).where(Payment.provider_reference == "schedule-salary-fixture"))
+            payment.salary_allocation_available = False
+            schedule = SalarySchedule(
+                user_id=self.user.id, frequency="weekly", day_of_week=0, day_of_month=None,
+                anchor_date=None, local_time="09:00", timezone="Africa/Lagos", is_enabled=True,
+                next_run_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+            session.add(schedule)
+            session.commit()
+            from app.services.scheduling import ScheduleError
+            with self.assertRaises(ScheduleError) as caught:
+                execute_due_schedule(
+                    session, schedule_id=schedule.id, trigger_source="manual",
+                    now=datetime(2026, 1, 2, tzinfo=timezone.utc),
+                )
+            self.assertEqual(caught.exception.code, "salary_funding_not_found")
+            self.assertEqual(session.scalar(select(func.count()).select_from(AllocationCycle)), 0)
 
 
 if __name__ == "__main__":

@@ -4,8 +4,9 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -21,6 +22,10 @@ from app.schemas.ledger import (
     TransactionReceiptResponse,
 )
 from app.services.ledger import LedgerError, reconcile_wallet
+from app.services.disbursement_retries import (
+    DisbursementRetryError,
+    retry_failed_disbursement,
+)
 from app.services.transaction_history import account_statement, get_owned_transaction, list_transaction_history
 from app.services.transaction_records import get_owned_transaction_record, list_transaction_records
 
@@ -180,3 +185,34 @@ def read_my_disbursements(
             .offset(offset)
         )
     )
+
+
+@router.post(
+    "/disbursements/{disbursement_id:uuid}/retry",
+    response_model=DisbursementResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def retry_my_failed_disbursement(
+    disbursement_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> DisbursementResponse:
+    try:
+        retry = retry_failed_disbursement(
+            session, user_id=current_user.id, disbursement_id=disbursement_id
+        )
+        session.commit()
+        session.refresh(retry)
+        return retry
+    except DisbursementRetryError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=exc.http_status,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "disbursement_already_retried", "message": "This disbursement already has a retry."},
+        ) from exc

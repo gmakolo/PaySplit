@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, Uuid, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, String, Uuid, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -33,6 +33,9 @@ class Payment(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NGN", server_default="NGN")
     payment_type: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", server_default="pending")
+    salary_allocation_available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     initialization_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     authorization_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     access_code: Mapped[str | None] = mapped_column(String(100), nullable=True)

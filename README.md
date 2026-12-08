@@ -7,6 +7,8 @@ PaySplit is a Python/FastAPI backend prototype for salary allocation, wallet fun
 - OpenAPI UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
 - OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
+- OpenAPI snapshot: [openapi.json](openapi.json)
+- Postman collection: [postman/PaySplit.postman_collection.json](postman/PaySplit.postman_collection.json)
 - API examples: [API_EXAMPLES.md](API_EXAMPLES.md)
 - Tool and provider choices: [TOOL_CHOICES.md](TOOL_CHOICES.md)
 - Demo script: [DEMO_SCRIPT.md](DEMO_SCRIPT.md)
@@ -29,7 +31,9 @@ flowchart LR
 
 `app/main.py` assembles the API routers. Routes validate requests, enforce the authenticated user boundary, and call service functions. SQLAlchemy models live under `app/models`; request/response schemas live under `app/schemas`; business and provider logic lives under `app/services`. Alembic revisions in `migrations/` create and evolve the PostgreSQL schema. `app/scheduler.py` is a separate polling process for durable salary-cycle and payout work. A database record, unique period constraints, and row locks protect execution from duplicate claims; the in-process loop is only the polling mechanism.
 
-The main financial path is: a verified Paystack Test Mode funding payment credits a wallet and posts ledger entries; allocation rules calculate a cycle from already available wallet funds; the execution worker checks KYC eligibility before attempting any supported test payout; transaction and notification records preserve the outcome. A user-submitted salary value is accepted only by the balance-neutral `POST /salary-cycles/simulate` preview. This backend never pulls salary from an employer bank account.
+The salary path is: a verified Paystack dedicated-account deposit credits the wallet and becomes one-time eligible salary funding; the next due schedule allocates only that deposit, leaving earlier wallet funds and the deposit's unallocated remainder untouched. Checkout funding credits the wallet but is not treated as salary. The execution worker checks KYC eligibility before attempting a supported Test Mode payout. `POST /salary-cycles/simulate` is preview-only. This backend never pulls salary from an employer bank account.
+
+For a Test Mode payout demonstration only, set `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` with a valid Paystack `sk_test_` key. This allows a verified Ninja sandbox result to pass the payout gate for the documented Paystack test recipient only. It does not authorize dedicated virtual account creation, which still requires a live verified identity. The flag defaults to false and cannot enable live Paystack credentials or transfers. Keep it false outside a disposable demo environment.
 
 ## Technology choices
 
@@ -42,7 +46,7 @@ See [TOOL_CHOICES.md](TOOL_CHOICES.md) for the rationale for Python, FastAPI, Po
 - Percentage totals are rounded half-up to the nearest kobo. Fractional kobo are assigned by largest remainder, then ascending rule priority and rule ID, so the same input produces the same breakdown.
 - The combined allocations may not exceed the available cycle salary. Any unallocated remainder stays in the user's wallet.
 - A cycle's breakdown snapshots rule and destination names. Ledger history is append-only; corrections use balancing entries rather than rewriting posted history.
-- Scheduled cycles use wallet funds already present at execution time. They do not initiate salary transfers from an external bank.
+- A scheduled cycle is linked to one verified, successful Paystack dedicated-account salary deposit. It cannot allocate checkout funding, prior wallet balance, or the same deposit twice. Multiple deposits are processed as distinct cycles while the schedule is due; unallocated amounts stay in the wallet and are not reused as another salary source.
 - `POST /salary-cycles/simulate` previews a submitted amount without creating a cycle, ledger entry, disbursement, or wallet change. The previous client-funded `POST /salary-cycles` operation is removed.
 
 ## Requirements
@@ -105,13 +109,23 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 The `/health` endpoint reports process health and whether `DATABASE_URL` is configured. It is a liveness/configuration check, not a full database readiness query. Authenticated database routes need a reachable database and applied migrations.
 
-For automatic schedule polling, run a second terminal/process after migrations:
+For automatic schedule polling in a self-managed deployment, run one separate worker process after migrations:
 
 ```powershell
 python -m app.scheduler
 ```
 
-Manual schedule execution is available through the API, but it only claims a due period; the separate worker handles payout processing. Do not run more than one worker unless you have verified the database lock and provider settings for your environment.
+Manual schedule execution only claims due verified salary funding; the worker handles payout processing. Run exactly one standalone scheduler per environment. Database locks and unique funding/cycle references prevent repeated claims, but they are not a reason to start competing workers.
+
+Render's web service does not start the standalone worker. For a web-only deployment, configure a trusted HTTPS cron service to call the protected endpoint:
+
+1. Generate a unique token locally, for example with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Add it as `SCHEDULER_TRIGGER_TOKEN` in the web host's encrypted environment settings.
+3. In the cron service, create a recurring **POST** request to `https://<your-service-host>/internal/run-scheduler` (without a trailing slash).
+4. Add the header `X-Scheduler-Token` using the cron provider's secret-value facility. Do not put the token in a URL, request body, source file, or checked-in collection.
+5. Start with a one-minute interval and a request timeout long enough for a scheduler pass. Monitor HTTP responses; missing/short server configuration returns `503`, and missing or incorrect request tokens return `401`.
+
+The endpoint runs one due-schedule and payout pass synchronously. The schedule/payment uniqueness constraints, row locks, worker lease, and stable provider references protect repeated calls. A sleeping free web service may delay a call while it wakes; use one dedicated worker for predictable polling.
 
 ## Environment variables
 
@@ -126,6 +140,8 @@ Manual schedule execution is available through the API, but it only claims a due
 | `PAYSTACK_SECRET_KEY` | Paystack sandbox API calls | Must be an `sk_test_` key; live keys are rejected. |
 | `PAYSTACK_WEBHOOK_SECRET` | Timestamped Paystack webhook signatures | Optional for legacy signature mode; use configured test webhook secret where available. |
 | `PAYSTACK_API_BASE_URL` | Paystack API host | Must remain `https://api.paystack.co`. |
+| `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS` | Test payout demo only | Defaults to `false`; requires Paystack Test Mode and only supports the documented test recipient. |
+| `SCHEDULER_TRIGGER_TOKEN` | External cron trigger | At least 32 random characters; send only in `X-Scheduler-Token`. |
 | `NINJA_API_BASE_URL` | Ninja KYC | Restricted to `https://api.sandbox.ninja.boucloud.io`. |
 | `NINJA_SECRET_KEY` | Ninja KYC requests | Sandbox `sk_sandbox_` key only. |
 | `NINJA_KYC_FLOW_ID` | Ninja KYC flow creation | ID of a configured sandbox flow. |
@@ -143,7 +159,7 @@ See [API_EXAMPLES.md](API_EXAMPLES.md) for copy-ready PowerShell/curl examples c
 
 ### Paystack
 
-The integration uses the official Paystack API host and accepts Test Mode keys only. Checkout initialization creates a provider transaction; the backend verifies its status, reference, amount, currency, and test domain before wallet credit. Webhooks are signature checked and then verified independently with Paystack. Payment references and idempotency constraints prevent duplicate credits. Dedicated virtual account availability depends on account/product access, explicit user consent, provider response, and identity requirements. A DVA is returned only when Paystack actually provisions it. Transfers are limited to the documented Test Mode fixture and a successful **live** KYC eligibility gate; sandbox KYC does not satisfy that gate. See [PAYSTACK.md](PAYSTACK.md).
+The integration uses the official Paystack API host and accepts Test Mode keys only. Checkout initialization creates a provider transaction; the backend verifies its status, reference, amount, currency, and test domain before wallet credit. Webhooks are signature checked and then verified independently with Paystack. Payment references and idempotency constraints prevent duplicate credits. Dedicated virtual account availability depends on account/product access, explicit user consent, provider response, and identity requirements. A DVA is returned only when Paystack actually provisions it. Transfers are limited to the documented Test Mode fixture; sandbox KYC passes the payout gate only when `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` and a Paystack Test Mode key is configured. This switch cannot enable real payouts. See [PAYSTACK.md](PAYSTACK.md).
 
 ### Ninja identity checks
 
@@ -176,8 +192,8 @@ These use local test databases and mocked provider responses; they do not contac
 
 ## Free demo deployment (Render)
 
-`render.yaml` defines a Render free web service and a Render free PostgreSQL database. Review it and create the service from the Blueprint; this repository has not been deployed or live-tested. The startup command applies Alembic migrations and then launches Uvicorn on Render's injected `PORT`, bound to `0.0.0.0`. Render's Blueprint secret entries use `sync: false`; enter sandbox credentials and generate distinct deployment secrets in Render's dashboard. Never copy `.env` into the repository or Blueprint.
+`render.yaml` defines a Render free web service and a Render free PostgreSQL database. The deployment remains unverified until a live URL is available and `/health`, `/docs`, `/openapi.json`, database migrations, and the demo flow have been checked. The startup command applies Alembic migrations and then launches Uvicorn on Render's injected `PORT`, bound to `0.0.0.0`. Render's Blueprint secret entries use `sync: false`; enter sandbox credentials and generate distinct deployment secrets in Render's dashboard. Never copy `.env` into the repository or Blueprint.
 
-This is suitable for an assessment/demo, not dependable financial production. Render's free web services sleep after 15 minutes without inbound traffic and may take about a minute to wake; the free Postgres instance is limited and expires after 30 days, with no backups. Render does not offer free background workers, so the salary polling worker in `app.scheduler` is **not** started by this free web template. Run a worker on an appropriate always-on host for automatic scheduling; do not assume the free web service reliably processes schedules while asleep. See Render's current [FastAPI deployment guide](https://render.com/docs/deploy-fastapi), [free instance limits](https://render.com/docs/free), [Blueprint specification](https://render.com/docs/blueprint-spec), and [deployment command behavior](https://render.com/docs/deploys).
+This is suitable for an assessment/demo, not dependable financial production. Render's free web services sleep after inactivity and may take time to wake; free Postgres has plan limits. Render does not offer free background workers, so the separate salary polling process is not started by this web service. The protected scheduler trigger above can be called by an external cron service; it is only useful while the web service can wake and finish the request. For dependable automation, use an always-on worker. See Render's current [FastAPI deployment guide](https://render.com/docs/deploy-fastapi), [free instance limits](https://render.com/docs/free), [Blueprint specification](https://render.com/docs/blueprint-spec), and [deployment command behavior](https://render.com/docs/deploys).
 
 For a real production service, use a supported paid/always-on web and worker setup, managed PostgreSQL with backups, production observability, key rotation, security/compliance review, and approved live-provider credentials. This project currently refuses live Paystack credentials and Ninja production hosts, so it is not ready for real-money deployment.

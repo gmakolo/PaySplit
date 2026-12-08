@@ -33,7 +33,7 @@ curl.exe http://127.0.0.1:8000/auth/me -H $auth
 
 ## 3. Read wallet and manage an allocation rule
 
-Registration creates an empty wallet. Paystack funding is the wallet-funding flow. The salary preview below never credits the wallet; recurring execution uses only previously verified funds already in the wallet.
+Registration creates an empty wallet. Salary allocation uses only a verified incoming dedicated-account deposit; checkout funding and older wallet funds are not included in a salary cycle. The salary preview below never credits the wallet.
 
 ```powershell
 curl.exe http://127.0.0.1:8000/wallet -H $auth
@@ -69,7 +69,7 @@ curl.exe -X PUT http://127.0.0.1:8000/salary-schedule `
 curl.exe -X POST http://127.0.0.1:8000/salary-schedule/execute -H $auth
 ```
 
-Frequency can be `monthly`, `weekly`, or `biweekly`. A biweekly schedule also requires `day_of_week` and an ISO `anchor_date` (for example, `2026-01-02`). Manual execution is only eligible when the persisted schedule is due. It claims a period; the separate `python -m app.scheduler` worker handles due work and payout attempts. A manual call is not a provider transfer.
+Frequency can be `monthly`, `weekly`, or `biweekly`. A biweekly schedule also requires `day_of_week` and an ISO `anchor_date` (for example, `2026-01-02`). Manual execution is only eligible when the persisted schedule is due and at least one verified salary deposit is available. Each deposit gets its own cycle; prior wallet funds and any unallocated remainder are preserved. The separate `python -m app.scheduler` worker handles due work and payout attempts. A manual call is not a provider transfer.
 
 ## 5. Transaction history, receipt, statement, and notifications
 
@@ -102,3 +102,7 @@ The wallet is credited only after the server verifies a successful Test Mode tra
 ## 7. Beneficiary, KYC, and resource ownership
 
 Beneficiary create/update requires a syntactically valid Nigerian NUBAN and bank code; use provider/sample values only and do not use someone else's real account. Responses mask account numbers. `POST /kyc/requests` returns a hosted sandbox verification link when Ninja sandbox settings are configured; `GET /kyc/requests/{verification_id}` reads only the current user's status. Sandbox KYC does not unlock payouts. See [WALLET.md](WALLET.md) and [KYC.md](KYC.md).
+
+## 8. Importable Postman collection
+
+Import postman/PaySplit.postman_collection.json into Postman. Set the collection variables aseUrl and 	oken; keep credentials in a local Postman environment and never commit them. The collection includes health, auth, wallet, rules, schedule, salary preview, payment initialization, and owner-scoped retry requests.

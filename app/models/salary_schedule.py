@@ -61,7 +61,7 @@ class ScheduleExecution(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False
     )
-    period_key: Mapped[str] = mapped_column(String(20), nullable=False)
+    period_key: Mapped[str] = mapped_column(String(80), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="processing")
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

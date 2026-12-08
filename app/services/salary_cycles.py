@@ -10,6 +10,7 @@ from app.models.allocation_rule import AllocationRule
 from app.models.wallet import Wallet
 from app.models.disbursement import Disbursement
 from app.models.beneficiary import Beneficiary
+from app.models.payment import Payment
 from app.services.ledger import post_transaction
 from app.services.notifications import create_notification
 from app.services.allocation_engine import (
@@ -20,11 +21,28 @@ from app.services.allocation_engine import (
 )
 
 
+def get_next_salary_funding(session: Session, *, user_id: UUID) -> Payment | None:
+    """Lock the oldest verified dedicated-account deposit awaiting allocation."""
+    return session.scalar(
+        select(Payment)
+        .where(
+            Payment.user_id == user_id,
+            Payment.status == "success",
+            Payment.payment_type == "dedicated_account",
+            Payment.salary_allocation_available.is_(True),
+        )
+        .order_by(Payment.paid_at.asc().nulls_last(), Payment.created_at, Payment.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+
+
 def create_wallet_allocation_cycle(
     session: Session,
     *,
     user_id: UUID,
     cycle_reference: str,
+    funding_payment_id: UUID,
     idempotency_key: str | None = None,
 ) -> tuple[AllocationCycle, AllocationResult]:
     wallet = session.scalar(select(Wallet).where(Wallet.user_id == user_id).with_for_update())
@@ -35,11 +53,29 @@ def create_wallet_allocation_cycle(
         select(AllocationCycle.id).where(
             AllocationCycle.user_id == user_id,
             (AllocationCycle.cycle_reference == cycle_reference)
-            | (AllocationCycle.idempotency_key == execution_key),
+            | (AllocationCycle.idempotency_key == execution_key)
+            | (AllocationCycle.funding_payment_id == funding_payment_id),
         )
     )
     if duplicate is not None:
         raise AllocationError("duplicate_cycle", "This allocation execution has already been processed.")
+
+    payment = session.scalar(
+        select(Payment)
+        .where(
+            Payment.id == funding_payment_id,
+            Payment.user_id == user_id,
+            Payment.status == "success",
+            Payment.payment_type == "dedicated_account",
+            Payment.salary_allocation_available.is_(True),
+        )
+        .with_for_update()
+    )
+    if payment is None:
+        raise AllocationError(
+            "salary_funding_not_available",
+            "No unallocated, verified salary deposit is available for this cycle.",
+        )
 
     rules = list(
         session.scalars(
@@ -49,11 +85,14 @@ def create_wallet_allocation_cycle(
             )
         )
     )
-    if wallet.balance_kobo <= 0:
-        raise AllocationError("insufficient_wallet_funds", "Wallet has no verified funds to allocate.")
-    # A cycle can only draw from funds already in the wallet. Incoming funds are
-    # credited separately after the Paystack verification service succeeds.
-    salary_kobo = wallet.balance_kobo
+    if wallet.balance_kobo < payment.amount_kobo:
+        raise AllocationError(
+            "insufficient_wallet_funds",
+            "The wallet does not contain the verified salary deposit being allocated.",
+        )
+    # Allocate only this verified salary deposit. Older wallet funds and
+    # unallocated amounts from previous deposits remain untouched.
+    salary_kobo = payment.amount_kobo
     result = calculate_allocation(salary_kobo, rules)
     wallet_balance_after = wallet.balance_kobo - result.allocated_kobo
     if wallet_balance_after > MAX_MONEY_KOBO:
@@ -63,6 +102,7 @@ def create_wallet_allocation_cycle(
         user_id=user_id,
         cycle_reference=cycle_reference,
         idempotency_key=execution_key,
+        funding_payment_id=payment.id,
         salary_kobo=result.salary_kobo,
         allocated_kobo=result.allocated_kobo,
         unallocated_kobo=result.unallocated_kobo,
@@ -81,6 +121,7 @@ def create_wallet_allocation_cycle(
     )
     session.add(cycle)
     session.flush()
+    payment.salary_allocation_available = False
 
     rules_by_id = {rule.id: rule for rule in rules}
     for breakdown in cycle.breakdown:

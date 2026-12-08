@@ -82,6 +82,7 @@ def apply_verified_transaction(session: Session, payment: Payment, data: dict) -
                 details={"amount_kobo": payment.amount_kobo, "currency": "NGN"},
             )
             if payment.payment_type == "dedicated_account":
+                payment.salary_allocation_available = True
                 create_notification(
                     session,
                     user_id=payment.user_id,

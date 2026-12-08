@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.salary_schedule import SalarySchedule, ScheduleExecution, ScheduleExecutionAttempt
-from app.services.salary_cycles import create_wallet_allocation_cycle
+from app.services.salary_cycles import create_wallet_allocation_cycle, get_next_salary_funding
 from app.models.wallet import Wallet
 from app.services.allocation_engine import AllocationError
 from app.services.notifications import create_notification
@@ -170,6 +170,7 @@ def execute_due_schedule(
     if not schedule.is_enabled and retry_execution_id is None:
         raise ScheduleError("schedule_disabled", "Salary schedule is disabled.", 409)
 
+    funding_payment = None
     if retry_execution_id:
         execution = session.scalar(
             select(ScheduleExecution)
@@ -183,7 +184,14 @@ def execute_due_schedule(
         if now < schedule.next_run_at:
             raise ScheduleError("cycle_not_due", "The next scheduled salary cycle is not due yet.", 409)
         scheduled_for = schedule.next_run_at
-        period_key = scheduled_period_key(schedule, scheduled_for)
+        funding_payment = get_next_salary_funding(session, user_id=schedule.user_id)
+        if funding_payment is None:
+            raise ScheduleError(
+                "salary_funding_not_found",
+                "No unallocated, verified salary deposit is available for this cycle.",
+                409,
+            )
+        period_key = f"{scheduled_period_key(schedule, scheduled_for)}:{funding_payment.id.hex}"
         execution = session.scalar(
             select(ScheduleExecution)
             .where(ScheduleExecution.schedule_id == schedule.id, ScheduleExecution.period_key == period_key)
@@ -194,7 +202,7 @@ def execute_due_schedule(
                 schedule_id=schedule.id,
                 user_id=schedule.user_id,
                 period_key=period_key,
-                idempotency_key=f"schedule:{schedule.id}:{period_key}",
+                idempotency_key=f"schedule:{schedule.id}:{funding_payment.id.hex}",
                 status="processing",
             )
             session.add(execution)
@@ -206,17 +214,26 @@ def execute_due_schedule(
         return execution, attempt, False
 
     if execution.allocation_cycle_id is None:
+        if funding_payment is None:
+            funding_payment = get_next_salary_funding(session, user_id=schedule.user_id)
+        if funding_payment is None:
+            raise ScheduleError(
+                "salary_funding_not_found",
+                "No unallocated, verified salary deposit is available for this cycle.",
+                409,
+            )
         wallet = session.scalar(select(Wallet).where(Wallet.user_id == schedule.user_id).with_for_update())
-        if wallet is None or wallet.balance_kobo <= 0:
+        if wallet is None or wallet.balance_kobo < funding_payment.amount_kobo:
             _finish(attempt, execution, status="failed", error="insufficient_wallet_funds")
             _advance_schedule(schedule, now)
             return execution, attempt, False
-        cycle_reference = f"{schedule.id}:{execution.period_key}"
+        cycle_reference = f"{schedule.id}:{funding_payment.id.hex}"
         try:
             cycle, _result = create_wallet_allocation_cycle(
                 session,
                 user_id=schedule.user_id,
                 cycle_reference=cycle_reference,
+                funding_payment_id=funding_payment.id,
                 idempotency_key=execution.idempotency_key,
             )
         except AllocationError as exc:
@@ -226,7 +243,8 @@ def execute_due_schedule(
         execution.allocation_cycle_id = cycle.id
         execution.status = "processing"
         execution.last_error_code = None
-        _advance_schedule(schedule, now)
+        if get_next_salary_funding(session, user_id=schedule.user_id) is None:
+            _advance_schedule(schedule, now)
         if not cycle.allocated_kobo:
             _finish(attempt, execution, status="succeeded")
             create_notification(

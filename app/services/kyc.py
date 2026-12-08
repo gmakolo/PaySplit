@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.config import demo_sandbox_payouts_enabled
 from app.models.kyc import KYCVerification
 from app.models.user import User
 
@@ -70,7 +71,22 @@ def apply_provider_result(
 
 
 def is_eligible_for_disbursement(session: Session, user: User) -> bool:
-    """Sandbox results never unlock live money movement."""
+    """Allow live-verified users or an explicit Test Mode demo verification."""
+    query = select(KYCVerification.id).where(
+        KYCVerification.user_id == user.id,
+        KYCVerification.status == "verified",
+    )
+    if demo_sandbox_payouts_enabled():
+        query = query.where(
+            or_(KYCVerification.sandbox.is_(False), KYCVerification.sandbox.is_(True))
+        )
+    else:
+        query = query.where(KYCVerification.sandbox.is_(False))
+    return session.scalar(query) is not None
+
+
+def is_eligible_for_dedicated_account(session: Session, user: User) -> bool:
+    """Dedicated virtual accounts require a live verified identity, even in demo mode."""
     return session.scalar(
         select(KYCVerification.id).where(
             KYCVerification.user_id == user.id,
@@ -84,5 +100,5 @@ def require_verified_for_disbursement(session: Session, user: User) -> None:
     if not is_eligible_for_disbursement(session, user):
         raise HTTPException(
             status_code=403,
-            detail="A successful live identity verification is required before disbursement.",
+            detail="A successful eligible identity verification is required before disbursement.",
         )

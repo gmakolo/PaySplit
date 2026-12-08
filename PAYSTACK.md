@@ -58,14 +58,14 @@ channels are not available in Test Mode. Apply the schema with
 ## Salary-cycle payout processing
 
 Configure a salary schedule with `PUT /salary-schedule` (`monthly`, `weekly`,
-or `biweekly`), then start the polling worker with `python -m app.scheduler`.
-The worker claims due periods under a database row lock; unique schedule-period
-and idempotency constraints are the duplicate-prevention authority. A manual
-`POST /salary-schedule/execute` only claims a due cycle and records its attempt.
-`POST /salary-executions/{id}/retry` retries that persisted execution. A cycle
-uses already-funded wallet balance as its allocation base; unallocated kobo
-stays in the wallet. It never connects to an employer bank account or fetches
-salary funds.
+or `biweekly`), then start one polling worker with `python -m app.scheduler`.
+The worker claims due periods under a database row lock; unique source-payment,
+schedule-period, and idempotency constraints prevent duplicate cycles. A manual
+`POST /salary-schedule/execute` claims one due, unallocated, verified
+dedicated-account salary payment. It allocates that deposit's amount only, not
+the whole wallet balance; a deposit cannot be allocated twice, and unallocated
+kobo remains in the wallet. Checkout funding is not treated as salary. The
+backend never connects to an employer bank account or fetches salary funds.
 
 Payouts run through Paystack Test Mode only. The adapter supports only the
 official documented Nigerian test recipient (Zenith bank code `057`, account
@@ -75,10 +75,18 @@ kobo amount before recording success. Timeouts leave the payout pending; the
 next attempt first looks up the same reference, avoiding duplicate transfers.
 Pending/OTP responses do not count as success. Other beneficiary accounts are
 not sent to Paystack and their reserved allocation is returned to the wallet
-as a failed payout. A real live KYC verification is required before the worker
-contacts Paystack for a payout; the current sandbox-only KYC flow cannot satisfy
-that gate, so those payouts remain blocked until a compliant live verification
-provider is configured. No user-facing endpoint can mark a payout successful.
+as a failed payout. A real live KYC verification is required before creating a
+dedicated collection account. For payouts, a verified Ninja sandbox result can
+pass only when `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` and a valid `sk_test_` key
+is configured; the flag does not grant live operations or dedicated-account
+eligibility. No user-facing endpoint can mark a payout successful.
+
+Confirmed `failed` or `reversed` transfers can be retried through
+`POST /disbursements/{disbursement_id}/retry`. A retry creates a new linked
+disbursement and provider reference, re-reserves the refunded amount with a new
+balanced ledger posting, and keeps the original failed record. Pending, blocked,
+and uncertain transfers cannot use this path; those remain reserved and are
+reconciled by checking the same provider reference first.
 
 Schedule calculation and persistence tests are local unit tests. The opt-in
 provider transfer check is in `tests/integration/test_paystack_transfer_sandbox.py`;
