@@ -79,7 +79,7 @@ class AlembicVersionColumnIntegrationTests(unittest.TestCase):
                 ),
                 {"schema": schema},
             )
-        self.assertEqual(revision, "0011_salary_funding_sources")
+        self.assertEqual(revision, "0012_fix_ledger_balance_trigger")
         self.assertEqual(column_length, 255)
 
 
