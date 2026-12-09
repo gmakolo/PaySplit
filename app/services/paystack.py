@@ -1,11 +1,15 @@
 """Small, validated asynchronous client for Paystack's Test Mode API."""
 
+import logging
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
 from app.config import get_paystack_settings
+
+
+logger = logging.getLogger("paysplit.paystack")
 
 
 class PaystackError(Exception):
@@ -42,6 +46,13 @@ class PaystackClient:
             raise PaystackError("Paystack is temporarily unavailable.", retryable=True)
         if response.status_code >= 400 or not isinstance(body, dict) or body.get("status") is not True:
             # Do not propagate provider response bodies, which may contain private details.
+            # Log only Paystack's short status message so operators can see why.
+            message = body.get("message") if isinstance(body, dict) else None
+            logger.warning(
+                "Paystack rejected %s %s: HTTP %s %s",
+                method, path.split("/")[1] if "/" in path else path, response.status_code,
+                str(message)[:160] if message else "(no message)",
+            )
             raise PaystackError("Paystack rejected the request.")
         data = body.get("data")
         if not isinstance(data, dict):
