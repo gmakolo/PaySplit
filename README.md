@@ -4,6 +4,7 @@ PaySplit is a Python/FastAPI backend prototype for salary allocation, wallet fun
 
 ## Quick links
 
+- **Notes for reviewers (setup and design choices):** [NOTES_FOR_REVIEWERS.md](NOTES_FOR_REVIEWERS.md)
 - **Demo video (4:33):** [demo/PaySplit_demo.mp4](demo/PaySplit_demo.mp4)
 - **Live API:** https://paysplit-4mhm.onrender.com
 - **Swagger UI (live):** https://paysplit-4mhm.onrender.com/docs
