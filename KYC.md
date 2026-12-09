@@ -19,6 +19,12 @@ Required settings are `NINJA_API_BASE_URL`, `NINJA_SECRET_KEY`, `NINJA_KYC_FLOW_
 - `POST /kyc/webhooks/ninja` accepts only HMAC-SHA256-signed completion events for the configured flow and sandbox. It ignores extra provider fields and never stores the webhook body.
 - `GET /kyc/disbursement-eligibility` indicates whether the authenticated user has a verified **live** result.
 
+## Simulated KYC for the demo deployment
+
+Ninja's hosted KYC flows (`POST /api/flows/:id/links`) are only available to registered-business Ninja accounts; an individual account is refused when it tries to create a flow. The demo deployment therefore cannot obtain a real Ninja sandbox result.
+
+When `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` and a Paystack `sk_test_` key are configured, `POST /kyc/simulate` records a simulated outcome for the signed-in user. The body accepts only `id_type` (`nin` or `bvn`) and `outcome` (`verified`, `mismatch` or `liveness_failed`); identity numbers, names and images are rejected. The record is stored with provider `simulated` and `sandbox=true`, and the response says it is not real identity evidence. A simulated `verified` result passes the same Test Mode payout gate as a Ninja sandbox result, so the demo can show the full split-and-payout flow. It never satisfies the live-identity requirement for dedicated virtual accounts, and with the flag off the endpoint returns `404` and simulated records unlock nothing. `tests/test_simulated_kyc.py` covers these rules.
+
 Statuses are `pending`, `verified`, `review`, or `failed`. Ninja outcomes `mismatch`, `not_found`, `underage`, `face_mismatch`, and `liveness_failed` map to `failed`; `review` remains separate from failure. A sandbox result—even one with provider outcome `verified`—does **not** authorize a disbursement. Use `get_disbursement_eligible_user` as a dependency on every future disbursement route. There is currently no disbursement endpoint.
 
 Provider timeouts, connection failures, invalid provider replies, and rejected requests fail closed with sanitized codes. A timed-out link request is not retried automatically because Ninja may have created the session despite the lost response.

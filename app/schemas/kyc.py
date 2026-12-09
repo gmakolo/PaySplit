@@ -33,6 +33,26 @@ class KYCStatusResponse(BaseModel):
     completed_at: datetime | None
 
 
+class SimulatedKYCRequest(BaseModel):
+    """Demo-only KYC outcome. No identity numbers, names or images are accepted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id_type: Literal["nin", "bvn"] = "nin"
+    outcome: Literal["verified", "mismatch", "liveness_failed"] = "verified"
+
+
+class SimulatedKYCResponse(BaseModel):
+    verification_id: UUID
+    provider: Literal["simulated"]
+    id_type: Literal["nin", "bvn"]
+    status: KycStatus
+    outcome: str
+    sandbox: bool
+    completed_at: datetime
+    note: str
+
+
 class DisbursementEligibilityResponse(BaseModel):
     eligible: bool
     reason: str | None

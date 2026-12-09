@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import get_ninja_settings
+from app.config import demo_sandbox_payouts_enabled, get_ninja_settings
 from app.database import get_db
 from app.models.kyc import KYCVerification
 from app.models.user import User
@@ -21,8 +21,11 @@ from app.schemas.kyc import (
     DisbursementEligibilityResponse,
     KYCRequestResponse,
     KYCStatusResponse,
+    SimulatedKYCRequest,
+    SimulatedKYCResponse,
 )
 from app.services.kyc import (
+    ALLOWED_OUTCOMES,
     apply_provider_result,
     get_owned_verification,
     is_eligible_for_disbursement,
@@ -99,6 +102,50 @@ def create_kyc_request(
         verification_url=provider_link.url,
         expires_at=provider_link.expires_at,
         sandbox=True,
+    )
+
+
+@router.post("/simulate", response_model=SimulatedKYCResponse, status_code=status.HTTP_201_CREATED)
+def simulate_kyc(
+    payload: SimulatedKYCRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> SimulatedKYCResponse:
+    """Record a simulated KYC outcome for the Test Mode demo only.
+
+    Ninja's hosted KYC flows require a registered-business account, so the demo
+    deployment cannot obtain a real sandbox result. This endpoint exists only
+    when DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true with a Paystack Test Mode key. The
+    record is stored as provider "simulated" with sandbox=true: it can unlock
+    the Paystack Test Mode payout gate, never a dedicated virtual account or
+    any live money movement. It accepts no identity numbers, names or images.
+    """
+    if not demo_sandbox_payouts_enabled():
+        raise HTTPException(status_code=404, detail="Not found.")
+    now = datetime.now(timezone.utc)
+    status_value = ALLOWED_OUTCOMES[payload.outcome]
+    record = KYCVerification(
+        user_id=current_user.id,
+        provider="simulated",
+        status=status_value,
+        id_type=payload.id_type,
+        provider_outcome=payload.outcome,
+        failure_code=None if status_value == "verified" else payload.outcome,
+        sandbox=True,
+        completed_at=now,
+    )
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return SimulatedKYCResponse(
+        verification_id=record.id,
+        provider="simulated",
+        id_type=payload.id_type,
+        status=record.status,
+        outcome=payload.outcome,
+        sandbox=True,
+        completed_at=now,
+        note="Simulated KYC for the Paystack Test Mode demo only; not real identity evidence.",
     )
 
 

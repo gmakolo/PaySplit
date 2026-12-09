@@ -273,6 +273,53 @@
         ]
       }
     },
+    "/kyc/simulate": {
+      "post": {
+        "tags": [
+          "kyc"
+        ],
+        "summary": "Simulate Kyc",
+        "description": "Record a simulated KYC outcome for the Test Mode demo only.\n\nNinja's hosted KYC flows require a registered-business account, so the demo\ndeployment cannot obtain a real sandbox result. This endpoint exists only\nwhen DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true with a Paystack Test Mode key. The\nrecord is stored as provider \"simulated\" with sandbox=true: it can unlock\nthe Paystack Test Mode payout gate, never a dedicated virtual account or\nany live money movement. It accepts no identity numbers, names or images.",
+        "operationId": "simulate_kyc_kyc_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulatedKYCRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulatedKYCResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/kyc/requests/{verification_id}": {
       "get": {
         "tags": [
@@ -3930,6 +3977,94 @@
           "completed_at"
         ],
         "title": "ScheduleExecutionResponse"
+      },
+      "SimulatedKYCRequest": {
+        "properties": {
+          "id_type": {
+            "type": "string",
+            "enum": [
+              "nin",
+              "bvn"
+            ],
+            "title": "Id Type",
+            "default": "nin"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "mismatch",
+              "liveness_failed"
+            ],
+            "title": "Outcome",
+            "default": "verified"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SimulatedKYCRequest",
+        "description": "Demo-only KYC outcome. No identity numbers, names or images are accepted."
+      },
+      "SimulatedKYCResponse": {
+        "properties": {
+          "verification_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Verification Id"
+          },
+          "provider": {
+            "type": "string",
+            "const": "simulated",
+            "title": "Provider"
+          },
+          "id_type": {
+            "type": "string",
+            "enum": [
+              "nin",
+              "bvn"
+            ],
+            "title": "Id Type"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "verified",
+              "review",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "sandbox": {
+            "type": "boolean",
+            "title": "Sandbox"
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Completed At"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verification_id",
+          "provider",
+          "id_type",
+          "status",
+          "outcome",
+          "sandbox",
+          "completed_at",
+          "note"
+        ],
+        "title": "SimulatedKYCResponse"
       },
       "TransactionHistoryItemResponse": {
         "properties": {

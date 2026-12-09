@@ -8,7 +8,7 @@ This checklist points to implemented scope and evidence locations. “Implemente
 | PostgreSQL, SQLAlchemy sessions, declarative models, migrations | Implemented | `app/database.py`, `app/models/`, `migrations/`, `alembic.ini` |
 | Local user registration/login, Argon2, expiring JWT | Implemented | `app/routes/auth.py`, `app/services/auth.py`, `AUTHENTICATION.md`; no external auth provider |
 | User ownership checks and protected APIs | Implemented | `app/routes/dependencies.py` and owner-scoped services/routes; access-control tests |
-| KYC NIN/BVN and selfie/liveness workflow | Sandbox adapter implemented | `KYC.md`; sandbox outcomes are simulated; eligible for the explicit Paystack Test Mode demo gate only |
+| KYC NIN/BVN and selfie/liveness workflow | Sandbox adapter implemented; demo uses simulated KYC | `KYC.md`; Ninja hosted flows need a registered-business account, so the live demo uses the labelled `POST /kyc/simulate` result, which only passes the Paystack Test Mode demo gate |
 | Wallet and beneficiary CRUD | Implemented | `WALLET.md`; kobo balances, NUBAN checks, encrypted account storage/masked normal response |
 | Fixed and percentage allocation engine | Implemented | `ALLOCATION.md`, `app/services/allocation_engine.py`; deterministic integer-kobo calculations and rounding |
 | Salary preview without funding | Implemented and regression-tested | `POST /salary-cycles/simulate`; no wallet, cycle, ledger, or disbursement mutation |
