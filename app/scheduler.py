@@ -23,7 +23,6 @@ async def run_scheduler_once() -> dict[str, int]:
         salary_funding_exists = select(Payment.id).where(
             Payment.user_id == SalarySchedule.user_id,
             Payment.status == "success",
-            Payment.payment_type == "dedicated_account",
             Payment.salary_allocation_available.is_(True),
         ).exists()
         due_ids = list(session.scalars(select(SalarySchedule.id).where(

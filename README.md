@@ -4,9 +4,12 @@ PaySplit is a Python/FastAPI backend prototype for salary allocation, wallet fun
 
 ## Quick links
 
-- OpenAPI UI: `http://127.0.0.1:8000/docs`
-- ReDoc: `http://127.0.0.1:8000/redoc`
-- OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
+- **Live API:** https://paysplit-4mhm.onrender.com
+- **Swagger UI (live):** https://paysplit-4mhm.onrender.com/docs
+- **ReDoc (live):** https://paysplit-4mhm.onrender.com/redoc
+- **OpenAPI JSON (live):** https://paysplit-4mhm.onrender.com/openapi.json
+- **Health check (live):** https://paysplit-4mhm.onrender.com/health
+- Local equivalents: `http://127.0.0.1:8000/docs`, `/redoc`, `/openapi.json`
 - OpenAPI snapshot: [openapi.json](openapi.json)
 - Postman collection: [postman/PaySplit.postman_collection.json](postman/PaySplit.postman_collection.json)
 - API examples: [API_EXAMPLES.md](API_EXAMPLES.md)
@@ -31,9 +34,9 @@ flowchart LR
 
 `app/main.py` assembles the API routers. Routes validate requests, enforce the authenticated user boundary, and call service functions. SQLAlchemy models live under `app/models`; request/response schemas live under `app/schemas`; business and provider logic lives under `app/services`. Alembic revisions in `migrations/` create and evolve the PostgreSQL schema. `app/scheduler.py` is a separate polling process for durable salary-cycle and payout work. A database record, unique period constraints, and row locks protect execution from duplicate claims; the in-process loop is only the polling mechanism.
 
-The salary path is: a verified Paystack dedicated-account deposit credits the wallet and becomes one-time eligible salary funding; the next due schedule allocates only that deposit, leaving earlier wallet funds and the deposit's unallocated remainder untouched. Checkout funding credits the wallet but is not treated as salary. The execution worker checks KYC eligibility before attempting a supported Test Mode payout. `POST /salary-cycles/simulate` is preview-only. This backend never pulls salary from an employer bank account.
+The salary path is: a verified Paystack dedicated-account deposit credits the wallet and becomes one-time eligible salary funding; the next due schedule allocates only that deposit, leaving earlier wallet funds and the deposit's unallocated remainder untouched. Checkout funding credits the wallet but is not treated as salary, except in the Test Mode demo configuration below, where a verified checkout payment stands in for the salary deposit. The execution worker checks KYC eligibility before attempting a supported Test Mode payout. `POST /salary-cycles/simulate` is preview-only. This backend never pulls salary from an employer bank account.
 
-For a Test Mode payout demonstration only, set `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` with a valid Paystack `sk_test_` key. This allows a verified Ninja sandbox result to pass the payout gate for the documented Paystack test recipient only. It does not authorize dedicated virtual account creation, which still requires a live verified identity. The flag defaults to false and cannot enable live Paystack credentials or transfers. Keep it false outside a disposable demo environment.
+For a Test Mode payout demonstration only, set `DEMO_ALLOW_SANDBOX_KYC_PAYOUTS=true` with a valid Paystack `sk_test_` key. This allows a verified Ninja sandbox result to pass the payout gate for the documented Paystack test recipient only, and lets a verified Paystack Test Mode checkout payment act as the salary deposit for the next scheduled cycle (dedicated virtual accounts need live identity verification, which the sandbox cannot provide). It does not authorize dedicated virtual account creation, which still requires a live verified identity. The flag defaults to false and cannot enable live Paystack credentials or transfers. Keep it false outside a disposable demo environment.
 
 ## Technology choices
 
@@ -192,7 +195,7 @@ These use local test databases and mocked provider responses; they do not contac
 
 ## Free demo deployment (Render)
 
-`render.yaml` defines a Render free web service and a Render free PostgreSQL database. The deployment remains unverified until a live URL is available and `/health`, `/docs`, `/openapi.json`, database migrations, and the demo flow have been checked. The startup command applies Alembic migrations and then launches Uvicorn on Render's injected `PORT`, bound to `0.0.0.0`. Render's Blueprint secret entries use `sync: false`; enter sandbox credentials and generate distinct deployment secrets in Render's dashboard. Never copy `.env` into the repository or Blueprint.
+`render.yaml` defines a Render free web service and a Render free PostgreSQL database. The demo deployment is live at https://paysplit-4mhm.onrender.com; `/health`, `/docs` and `/openapi.json` respond there. The startup command applies Alembic migrations and then launches Uvicorn on Render's injected `PORT`, bound to `0.0.0.0`. Render's Blueprint secret entries use `sync: false`; enter sandbox credentials and generate distinct deployment secrets in Render's dashboard. Never copy `.env` into the repository or Blueprint.
 
 This is suitable for an assessment/demo, not dependable financial production. Render's free web services sleep after inactivity and may take time to wake; free Postgres has plan limits. Render does not offer free background workers, so the separate salary polling process is not started by this web service. The protected scheduler trigger above can be called by an external cron service; it is only useful while the web service can wake and finish the request. For dependable automation, use an always-on worker. See Render's current [FastAPI deployment guide](https://render.com/docs/deploy-fastapi), [free instance limits](https://render.com/docs/free), [Blueprint specification](https://render.com/docs/blueprint-spec), and [deployment command behavior](https://render.com/docs/deploys).
 

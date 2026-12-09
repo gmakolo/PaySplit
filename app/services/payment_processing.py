@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import demo_sandbox_payouts_enabled
 from app.models.paystack_account import PaystackAccount
 from app.models.payment import Payment
 from app.models.wallet import Wallet
@@ -81,7 +82,9 @@ def apply_verified_transaction(session: Session, payment: Payment, data: dict) -
                 resource_id=payment.id,
                 details={"amount_kobo": payment.amount_kobo, "currency": "NGN"},
             )
-            if payment.payment_type == "dedicated_account":
+            if payment.payment_type == "dedicated_account" or demo_sandbox_payouts_enabled():
+                # Dedicated-account deposits are salary. In the explicit Test Mode
+                # demo, a verified checkout payment stands in for a salary deposit.
                 payment.salary_allocation_available = True
                 create_notification(
                     session,

@@ -1,6 +1,6 @@
 # PaySplit API examples
 
-These examples assume the API runs at `http://127.0.0.1:8000`. In PowerShell, use `curl.exe` (rather than the `curl` alias). The examples use demo addresses and integer kobo; do not submit real identity or payment data to a sandbox.
+These examples assume the API runs at `http://127.0.0.1:8000`; replace it with the live demo API `https://paysplit-4mhm.onrender.com` to run them against the deployment. In PowerShell, use `curl.exe` (rather than the `curl` alias). The examples use demo addresses and integer kobo; do not submit real identity or payment data to a sandbox.
 
 ## 1. Check service and OpenAPI
 

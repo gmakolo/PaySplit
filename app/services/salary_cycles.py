@@ -22,13 +22,16 @@ from app.services.allocation_engine import (
 
 
 def get_next_salary_funding(session: Session, *, user_id: UUID) -> Payment | None:
-    """Lock the oldest verified dedicated-account deposit awaiting allocation."""
+    """Lock the oldest verified salary deposit awaiting allocation.
+
+    Dedicated-account deposits are always salary funding; checkout payments are
+    flagged as salary funding only in the explicit Test Mode demo configuration.
+    """
     return session.scalar(
         select(Payment)
         .where(
             Payment.user_id == user_id,
             Payment.status == "success",
-            Payment.payment_type == "dedicated_account",
             Payment.salary_allocation_available.is_(True),
         )
         .order_by(Payment.paid_at.asc().nulls_last(), Payment.created_at, Payment.id)
@@ -66,7 +69,6 @@ def create_wallet_allocation_cycle(
             Payment.id == funding_payment_id,
             Payment.user_id == user_id,
             Payment.status == "success",
-            Payment.payment_type == "dedicated_account",
             Payment.salary_allocation_available.is_(True),
         )
         .with_for_update()

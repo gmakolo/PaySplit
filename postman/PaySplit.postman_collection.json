@@ -1,11 +1,11 @@
 {
   "info": {
     "name": "PaySplit API",
-    "description": "Local/test-mode collection. Set baseUrl and token in a local Postman environment. Provider calls are sandbox/test only.",
+    "description": "Test-mode collection; baseUrl points at the live demo API (change to http://127.0.0.1:8000 for local). Set baseUrl and token in a local Postman environment. Provider calls are sandbox/test only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "baseUrl", "value": "https://paysplit-4mhm.onrender.com" },
     { "key": "token", "value": "" },
     { "key": "paymentId", "value": "" },
     { "key": "disbursementId", "value": "" }
